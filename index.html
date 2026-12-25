@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dare Devils</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --accent: #f97316;
+      --accent-hover: #ea580c;
+      --text: #f8fafc;
+      --muted: #cbd5e1;
+      --border: #facc15;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 16px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+
+    .hud {
+      width: min(860px, 100%);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.6rem;
+      letter-spacing: 0.04em;
+    }
+
+    .stats {
+      display: flex;
+      gap: 14px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    canvas {
+      width: min(860px, 100%);
+      height: auto;
+      aspect-ratio: 860 / 340;
+      border: 5px solid var(--border);
+      border-radius: 12px;
+      background: linear-gradient(#f97316, #fde047);
+      display: block;
+    }
+
+    .controls {
+      width: min(860px, 100%);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    .actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    button {
+      border: 0;
+      border-radius: 999px;
+      padding: 9px 18px;
+      font-weight: 700;
+      cursor: pointer;
+      background: var(--accent);
+      color: #0f172a;
+    }
+
+    button:hover {
+      background: var(--accent-hover);
+      color: #ffffff;
+    }
+
+    button.secondary {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid #475569;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <h1>Dare Devils</h1>
+    <div class="stats">
+      <span id="zoneLabel">Zone: Canyon</span>
+      <span id="scoreLabel">Score: 0</span>
+      <span id="bestLabel">Best: 0</span>
+    </div>
+  </div>
+
+  <canvas id="game" width="860" height="340"></canvas>
+
+  <div class="controls">
+    <span>W / Up / Space: Jump (Double Jump) · S / Down: Fast Fall · A / D: Nudge · P: Pause</span>
+    <div class="actions">
+      <button id="muteBtn" class="secondary" type="button">Sound: ON</button>
+      <button id="restartBtn" type="button">Restart</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    const scoreLabel = document.getElementById("scoreLabel");
+    const bestLabel = document.getElementById("bestLabel");
+    const zoneLabel = document.getElementById("zoneLabel");
+    const restartBtn = document.getElementById("restartBtn");
+    const muteBtn = document.getElementById("muteBtn");
+
+    const GROUND_Y = 285;
+    const BEST_KEY = "dare_devils_best_v1";
+
+    const zones = [
+      { name: "Canyon", skyTop: "#f97316", skyBot: "#fde047", ground: "#7c2d12", accent: "#ea580c" },
+      { name: "Neon Grid", skyTop: "#1e1b4b", skyBot: "#0ea5e9", ground: "#0f172a", accent: "#38bdf8" },
+      { name: "Crimson Ridge", skyTop: "#450a0a", skyBot: "#f43f5e", ground: "#27272a", accent: "#fb7185" }
+    ];
+
+    let bestScore = Number(localStorage.getItem(BEST_KEY) || 0);
+    bestLabel.textContent = `Best: ${bestScore}`;
+
+    let audioCtx = null;
+    let muted = false;
+
+    function beep(freq, duration = 0.09, type = "square") {
+      if (muted) return;
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContext) return;
+      if (!audioCtx) audioCtx = new AudioContext();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.value = freq;
+      gain.gain.value = 0.05;
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    }
+
+    const keys = {};
+    let state;
+
+    function resetGame() {
+      state = {
+        mode: "playing", // "playing" | "paused" | "gameover"
+        score: 0,
+        speed: 5.5,
+        spawnTimer: 55,
+        obstacles: [],
+        particles: [],
+        player: {
+          x: 110,
+          y: GROUND_Y - 42,
+          w: 36,
+          h: 42,
+          vx: 0,
+          vy: 0,
+          jumpsLeft: 2
+        }
+      };
+      scoreLabel.textContent = "Score: 0";
+      zoneLabel.textContent = "Zone: Canyon";
+    }
+
+    function jump() {
+      if (state.mode === "gameover") {
+        resetGame();
+        return;
+      }
+      if (state.mode !== "playing") return;
+      const p = state.player;
+      if (p.jumpsLeft > 0) {
+        p.vy = p.jumpsLeft === 2 ? -12.5 : -11;
+        p.jumpsLeft -= 1;
+        beep(p.jumpsLeft === 1 ? 520 : 740, 0.08, "triangle");
+        for (let i = 0; i < 6; i++) {
+          state.particles.push({
+            x: p.x + p.w / 2,
+            y: p.y + p.h,
+            vx: (Math.random() - 0.5) * 4,
+            vy: Math.random() * 2 + 1,
+            life: 18
+          });
+        }
+      }
+    }
+
+    function spawnObstacle() {
+      const isDrone = Math.random() > 0.65 && state.score > 120;
+      if (isDrone) {
+        state.obstacles.push({
+          x: canvas.width + 20,
+          y: GROUND_Y - 78,
+          w: 44,
+          h: 26,
+          kind: "drone"
+        });
+      } else {
+        const h = 32 + Math.floor(Math.random() * 26);
+        state.obstacles.push({
+          x: canvas.width + 20,
+          y: GROUND_Y - h,
+          w: 28 + Math.floor(Math.random() * 14),
+          h,
+          kind: "spike"
+        });
+      }
+    }
+
+    function rectsOverlap(a, b) {
+      return (
+        a.x < b.x + b.w &&
+        a.x + a.w > b.x &&
+        a.y < b.y + b.h &&
+        a.y + a.h > b.y
+      );
+    }
+
+    function update() {
+      if (state.mode !== "playing") return;
+
+      const p = state.player;
+      state.score += 0.25;
+      state.speed = Math.min(12.5, 5.5 + state.score / 260);
+
+      // Horizontal nudge with A / D or Left / Right
+      if (keys["KeyA"] || keys["ArrowLeft"]) p.vx = -3.4;
+      else if (keys["KeyD"] || keys["ArrowRight"]) p.vx = 3.4;
+      else p.vx *= 0.82;
+
+      p.x = Math.max(40, Math.min(canvas.width - p.w - 120, p.x + p.vx));
+
+      // Gravity + fast fall with S / ArrowDown
+      const gravity = (keys["KeyS"] || keys["ArrowDown"]) ? 1.15 : 0.62;
+      p.vy += gravity;
+      p.y += p.vy;
+
+      if (p.y >= GROUND_Y - p.h) {
+        p.y = GROUND_Y - p.h;
+        p.vy = 0;
+        p.jumpsLeft = 2;
+      }
+
+      // Obstacles
+      state.spawnTimer -= 1;
+      if (state.spawnTimer <= 0) {
+        spawnObstacle();
+        state.spawnTimer = Math.max(42, 95 - Math.floor(state.speed * 4) + Math.floor(Math.random() * 26));
+      }
+
+      for (const obs of state.obstacles) {
+        obs.x -= state.speed;
+        if (obs.kind === "drone") {
+          obs.y += Math.sin(obs.x * 0.05) * 1.1;
+        }
+        if (rectsOverlap(p, obs)) {
+          state.mode = "gameover";
+          beep(160, 0.25, "sawtooth");
+          const finalScore = Math.floor(state.score);
+          if (finalScore > bestScore) {
+            bestScore = finalScore;
+            localStorage.setItem(BEST_KEY, String(bestScore));
+            bestLabel.textContent = `Best: ${bestScore}`;
+          }
+        }
+      }
+      state.obstacles = state.obstacles.filter((o) => o.x + o.w > -40);
+
+      // Particles
+      for (const pt of state.particles) {
+        pt.x += pt.vx;
+        pt.y += pt.vy;
+        pt.life -= 1;
+      }
+      state.particles = state.particles.filter((pt) => pt.life > 0);
+
+      const currentScore = Math.floor(state.score);
+      scoreLabel.textContent = `Score: ${currentScore}`;
+      const zone = zones[Math.floor(currentScore / 250) % zones.length];
+      zoneLabel.textContent = `Zone: ${zone.name}`;
+    }
+
+    function draw() {
+      const currentScore = Math.floor(state.score);
+      const zone = zones[Math.floor(currentScore / 250) % zones.length];
+
+      const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+      sky.addColorStop(0, zone.skyTop);
+      sky.addColorStop(1, zone.skyBot);
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, canvas.width, GROUND_Y);
+
+      // Ground
+      ctx.fillStyle = zone.ground;
+      ctx.fillRect(0, GROUND_Y, canvas.width, canvas.height - GROUND_Y);
+
+      // Moving road stripes
+      ctx.fillStyle = zone.accent;
+      const offset = (state.score * 6) % 60;
+      for (let x = -offset; x < canvas.width; x += 60) {
+        ctx.fillRect(x, GROUND_Y + 14, 34, 6);
+      }
+
+      // Particles
+      ctx.fillStyle = "#fef08a";
+      for (const pt of state.particles) {
+        ctx.fillRect(pt.x, pt.y, 4, 4);
+      }
+
+      // Obstacles
+      for (const obs of state.obstacles) {
+        if (obs.kind === "drone") {
+          ctx.fillStyle = "#111827";
+          ctx.fillRect(obs.x, obs.y, obs.w, obs.h);
+          ctx.fillStyle = "#ef4444";
+          ctx.fillRect(obs.x + 8, obs.y + 8, obs.w - 16, 8);
+        } else {
+          ctx.fillStyle = "#dc2626";
+          ctx.beginPath();
+          ctx.moveTo(obs.x, obs.y + obs.h);
+          ctx.lineTo(obs.x + obs.w / 2, obs.y);
+          ctx.lineTo(obs.x + obs.w, obs.y + obs.h);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      // Player (Dare Devil)
+      const p = state.player;
+      ctx.fillStyle = "#2563eb";
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+      ctx.fillStyle = "#facc15";
+      ctx.fillRect(p.x + 6, p.y + 6, p.w - 12, 10);
+
+      // Overlays
+      if (state.mode === "paused" || state.mode === "gameover") {
+        ctx.fillStyle = "rgba(15, 23, 42, 0.65)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "#ffffff";
+        ctx.textAlign = "center";
+        ctx.font = "bold 34px system-ui, sans-serif";
+        ctx.fillText(
+          state.mode === "paused" ? "PAUSED" : "WIPEOUT!",
+          canvas.width / 2,
+          canvas.height / 2 - 8
+        );
+        ctx.font = "18px system-ui, sans-serif";
+        ctx.fillText(
+          state.mode === "paused"
+            ? "Press P to resume"
+            : "Press Space or Restart to ride again",
+          canvas.width / 2,
+          canvas.height / 2 + 28
+        );
+      }
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) {
+        e.preventDefault();
+      }
+      keys[e.code] = true;
+
+      if (e.code === "KeyW" || e.code === "ArrowUp" || e.code === "Space") {
+        jump();
+      } else if (e.code === "KeyP" && state.mode !== "gameover") {
+        state.mode = state.mode === "playing" ? "paused" : "playing";
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      keys[e.code] = false;
+    });
+
+    restartBtn.addEventListener("click", resetGame);
+    muteBtn.addEventListener("click", () => {
+      muted = !muted;
+      muteBtn.textContent = muted ? "Sound: OFF" : "Sound: ON";
+    });
+
+    resetGame();
+    loop();
+  </script>
+</body>
+</html>
