@@ -55,14 +55,73 @@
       color: var(--muted);
     }
 
-    canvas {
+    .game-wrap {
+      position: relative;
       width: min(860px, 100%);
+    }
+
+    canvas {
+      width: 100%;
       height: auto;
       aspect-ratio: 860 / 340;
       border: 5px solid var(--border);
       border-radius: 12px;
       background: linear-gradient(#f97316, #fde047);
       display: block;
+    }
+
+    .overlay {
+      position: absolute;
+      inset: 5px;
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.88);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 20px;
+      text-align: center;
+    }
+
+    .overlay.hidden {
+      display: none;
+    }
+
+    .overlay h2 {
+      margin: 0;
+      font-size: 2rem;
+      letter-spacing: 0.05em;
+      color: var(--border);
+    }
+
+    .overlay p {
+      margin: 0;
+      color: var(--muted);
+      max-width: 440px;
+    }
+
+    .menu-buttons {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+      margin-top: 4px;
+    }
+
+    .controls-list {
+      text-align: left;
+      background: var(--panel);
+      border: 1px solid #475569;
+      border-radius: 10px;
+      padding: 14px 18px;
+      width: min(360px, 100%);
+      font-size: 0.95rem;
+      line-height: 1.7;
+    }
+
+    .controls-list strong {
+      color: var(--border);
     }
 
     .controls {
@@ -84,8 +143,9 @@
     button {
       border: 0;
       border-radius: 999px;
-      padding: 9px 18px;
+      padding: 10px 20px;
       font-weight: 700;
+      font-size: 0.95rem;
       cursor: pointer;
       background: var(--accent);
       color: #0f172a;
@@ -113,7 +173,34 @@
     </div>
   </div>
 
-  <canvas id="game" width="860" height="340"></canvas>
+  <div class="game-wrap">
+    <canvas id="game" width="860" height="340"></canvas>
+
+    <!-- Start Screen -->
+    <div id="startScreen" class="overlay">
+      <h2>DARE DEVILS</h2>
+      <p>Dodge spikes and drones across Canyon, Neon Grid, and Crimson Ridge!</p>
+      <div class="menu-buttons">
+        <button id="startBtn" type="button">Start Game</button>
+        <button id="showControlsBtn" class="secondary" type="button">View Controls</button>
+      </div>
+    </div>
+
+    <!-- Controls Screen -->
+    <div id="controlsScreen" class="overlay hidden">
+      <h2>CONTROLS</h2>
+      <div class="controls-list">
+        <div><strong>W / Up / Space</strong> — Jump (Double Jump)</div>
+        <div><strong>S / Down</strong> — Fast Fall</div>
+        <div><strong>A / D (Left / Right)</strong> — Nudge Left / Right</div>
+        <div><strong>P</strong> — Pause / Resume</div>
+      </div>
+      <div class="menu-buttons">
+        <button id="startFromControlsBtn" type="button">Start Game</button>
+        <button id="backBtn" class="secondary" type="button">Back</button>
+      </div>
+    </div>
+  </div>
 
   <div class="controls">
     <span>W / Up / Space: Jump (Double Jump) · S / Down: Fast Fall · A / D: Nudge · P: Pause</span>
@@ -132,6 +219,13 @@
     const zoneLabel = document.getElementById("zoneLabel");
     const restartBtn = document.getElementById("restartBtn");
     const muteBtn = document.getElementById("muteBtn");
+
+    const startScreen = document.getElementById("startScreen");
+    const controlsScreen = document.getElementById("controlsScreen");
+    const startBtn = document.getElementById("startBtn");
+    const startFromControlsBtn = document.getElementById("startFromControlsBtn");
+    const showControlsBtn = document.getElementById("showControlsBtn");
+    const backBtn = document.getElementById("backBtn");
 
     const GROUND_Y = 285;
     const BEST_KEY = "dare_devils_best_v1";
@@ -167,9 +261,9 @@
     const keys = {};
     let state;
 
-    function resetGame() {
+    function resetGame(mode = "menu") {
       state = {
-        mode: "playing", // "playing" | "paused" | "gameover"
+        mode, // "menu" | "playing" | "paused" | "gameover"
         score: 0,
         speed: 5.5,
         spawnTimer: 55,
@@ -187,11 +281,24 @@
       };
       scoreLabel.textContent = "Score: 0";
       zoneLabel.textContent = "Zone: Canyon";
+
+      if (mode === "menu") {
+        startScreen.classList.remove("hidden");
+        controlsScreen.classList.add("hidden");
+      } else {
+        startScreen.classList.add("hidden");
+        controlsScreen.classList.add("hidden");
+      }
+    }
+
+    function startGame() {
+      resetGame("playing");
     }
 
     function jump() {
+      if (state.mode === "menu") return;
       if (state.mode === "gameover") {
-        resetGame();
+        resetGame("playing");
         return;
       }
       if (state.mode !== "playing") return;
@@ -250,14 +357,12 @@
       state.score += 0.25;
       state.speed = Math.min(12.5, 5.5 + state.score / 260);
 
-      // Horizontal nudge with A / D or Left / Right
       if (keys["KeyA"] || keys["ArrowLeft"]) p.vx = -3.4;
       else if (keys["KeyD"] || keys["ArrowRight"]) p.vx = 3.4;
       else p.vx *= 0.82;
 
       p.x = Math.max(40, Math.min(canvas.width - p.w - 120, p.x + p.vx));
 
-      // Gravity + fast fall with S / ArrowDown
       const gravity = (keys["KeyS"] || keys["ArrowDown"]) ? 1.15 : 0.62;
       p.vy += gravity;
       p.y += p.vy;
@@ -268,7 +373,6 @@
         p.jumpsLeft = 2;
       }
 
-      // Obstacles
       state.spawnTimer -= 1;
       if (state.spawnTimer <= 0) {
         spawnObstacle();
@@ -293,7 +397,6 @@
       }
       state.obstacles = state.obstacles.filter((o) => o.x + o.w > -40);
 
-      // Particles
       for (const pt of state.particles) {
         pt.x += pt.vx;
         pt.y += pt.vy;
@@ -317,24 +420,20 @@
       ctx.fillStyle = sky;
       ctx.fillRect(0, 0, canvas.width, GROUND_Y);
 
-      // Ground
       ctx.fillStyle = zone.ground;
       ctx.fillRect(0, GROUND_Y, canvas.width, canvas.height - GROUND_Y);
 
-      // Moving road stripes
       ctx.fillStyle = zone.accent;
       const offset = (state.score * 6) % 60;
       for (let x = -offset; x < canvas.width; x += 60) {
         ctx.fillRect(x, GROUND_Y + 14, 34, 6);
       }
 
-      // Particles
       ctx.fillStyle = "#fef08a";
       for (const pt of state.particles) {
         ctx.fillRect(pt.x, pt.y, 4, 4);
       }
 
-      // Obstacles
       for (const obs of state.obstacles) {
         if (obs.kind === "drone") {
           ctx.fillStyle = "#111827";
@@ -352,14 +451,12 @@
         }
       }
 
-      // Player (Dare Devil)
       const p = state.player;
       ctx.fillStyle = "#2563eb";
       ctx.fillRect(p.x, p.y, p.w, p.h);
       ctx.fillStyle = "#facc15";
       ctx.fillRect(p.x + 6, p.y + 6, p.w - 12, 10);
 
-      // Overlays
       if (state.mode === "paused" || state.mode === "gameover") {
         ctx.fillStyle = "rgba(15, 23, 42, 0.65)";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -396,7 +493,7 @@
 
       if (e.code === "KeyW" || e.code === "ArrowUp" || e.code === "Space") {
         jump();
-      } else if (e.code === "KeyP" && state.mode !== "gameover") {
+      } else if (e.code === "KeyP" && (state.mode === "playing" || state.mode === "paused")) {
         state.mode = state.mode === "playing" ? "paused" : "playing";
       }
     });
@@ -405,13 +502,24 @@
       keys[e.code] = false;
     });
 
-    restartBtn.addEventListener("click", resetGame);
+    startBtn.addEventListener("click", startGame);
+    startFromControlsBtn.addEventListener("click", startGame);
+    showControlsBtn.addEventListener("click", () => {
+      startScreen.classList.add("hidden");
+      controlsScreen.classList.remove("hidden");
+    });
+    backBtn.addEventListener("click", () => {
+      controlsScreen.classList.add("hidden");
+      startScreen.classList.remove("hidden");
+    });
+
+    restartBtn.addEventListener("click", () => resetGame("playing"));
     muteBtn.addEventListener("click", () => {
       muted = !muted;
       muteBtn.textContent = muted ? "Sound: OFF" : "Sound: ON";
     });
 
-    resetGame();
+    resetGame("menu");
     loop();
   </script>
 </body>
